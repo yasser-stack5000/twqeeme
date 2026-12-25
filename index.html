@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>تقويمي</title>
+<meta name="claude:search" content="تقويم عربي للجوال. تختار يومًا وتضيف موعدًا بوقت بداية ونهاية، وتشوف الأيام التي مرت والباقية. An Arabic mobile calendar and planner with timed events.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="تقويمي">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f7f9f8;--card:#fff;--ink:#13211d;--mut:#6b7c76;--line:#dde6e2;--acc:#0d7a5f;--on:#fff;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0f1715;--card:#18231f;--ink:#e8f1ee;--mut:#93a8a0;--line:#2a3a34;--acc:#3fc29c;--on:#06231a;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#0f1715;--card:#18231f;--ink:#e8f1ee;--mut:#93a8a0;--line:#2a3a34;--acc:#3fc29c;--on:#06231a;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"IBM Plex Sans Arabic",system-ui,sans-serif}
+main{max-width:460px;margin:auto;padding:16px}
+header{display:flex;align-items:center;gap:8px}
+h1{font-size:1.4rem;margin:0;flex:1}
+button,input{font:inherit;color:inherit;border:1px solid var(--line);border-radius:10px;background:var(--card);min-height:44px;padding:6px 12px;font-size:16px}
+.go{background:var(--acc);color:var(--on);border-color:var(--acc);font-weight:600}
+.bar{height:6px;background:var(--line);border-radius:3px;margin:12px 0 4px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--acc)}
+small{color:var(--mut)}
+.grid{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;margin:12px 0;text-align:center}
+.grid b{font-size:.68rem;color:var(--mut);font-weight:400}
+.d{border:0;background:none;padding:0;height:46px}
+.past{color:var(--mut);opacity:.6}
+.today{border:2px solid var(--acc);opacity:1}
+.sel{background:var(--acc);color:var(--on);opacity:1}
+.d.has::after{content:"";display:block;width:5px;height:5px;border-radius:50%;background:currentColor;margin:auto}
+ul{list-style:none;padding:0}
+li{display:flex;gap:10px;align-items:center;border-bottom:1px solid var(--line);padding:8px 0}
+li span{flex:1;overflow-wrap:anywhere}
+form{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+form .full{grid-column:1/-1}
+label{font-size:.8rem;color:var(--mut)}
+label input{width:100%}
+nav{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px}
+#boxes{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#boxes article{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:2px;overflow-wrap:anywhere}
+#boxes strong{font-size:2rem;color:var(--acc);line-height:1.2}
+#boxes article.old strong{color:var(--mut)}
+#boxes button{margin-top:auto}
+</style>
+</head>
+<body>
+<main>
+<nav><button id="tcal" class="go">التقويم</button><button id="tall">مواعيدي</button></nav>
+<section id="cal">
+<header><h1 id="month"></h1><button id="prev" aria-label="الشهر السابق">›</button><button id="now">اليوم</button><button id="next" aria-label="الشهر التالي">‹</button></header>
+<div class="bar"><i id="fill"></i></div><small id="prog"></small>
+<div class="grid" id="grid"></div>
+<h2 id="day" style="font-size:1.05rem"></h2>
+<small id="count"></small>
+<ul id="list"></ul>
+<form id="form">
+<input class="full" id="title" placeholder="اسم الموعد" required maxlength="100">
+<label>من (اختياري)<input type="time" id="from"></label>
+<label>إلى (اختياري)<input type="time" id="to"></label>
+<button class="go full">أضف الموعد</button>
+</form>
+</section>
+<section id="all" hidden><div id="boxes"></div></section>
+<p><small id="status">جاري تحميل مواعيدك…</small></p>
+</main>
+<script>
+const $=id=>document.getElementById(id),pad=n=>String(n).padStart(2,"0");
+const key=d=>d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate());
+const fmt=(d,o)=>new Intl.DateTimeFormat("ar-SA-u-ca-gregory-nu-latn",o).format(d);
+const t12=t=>{const[h,m]=t.split(":").map(Number);return(h%12||12)+":"+pad(m)+(h<12?" ص":" م")};
+const when=e=>e.from?t12(e.from)+(e.to?" - "+t12(e.to):""):e.to?"إلى "+t12(e.to):"بدون وقت محدد";
+let sel=new Date(),view=new Date(sel.getFullYear(),sel.getMonth(),1),events={},db=null,path="";
+function render(){
+  const today=new Date(),tk=key(today),y=view.getFullYear(),m=view.getMonth(),len=new Date(y,m+1,0).getDate();
+  $("month").textContent=fmt(view,{month:"long",year:"numeric"});
+  const passed=key(new Date(y,m,len))<tk?len:key(view)>tk?0:today.getDate();
+  $("fill").style.width=passed/len*100+"%";
+  $("prog").textContent="الأيام: "+passed+" من "+len+"، والباقي "+(len-passed);
+  const g=$("grid");g.textContent="";
+  ["أحد","اثنين","ثلاثاء","أربعاء","خميس","جمعة","سبت"].forEach(n=>g.appendChild(document.createElement("b")).textContent=n);
+  for(let i=0;i<view.getDay();i++)g.appendChild(document.createElement("i"));
+  const has=new Set(Object.values(events).map(e=>e.date));
+  for(let n=1;n<=len;n++){
+    const d=new Date(y,m,n),k=key(d),b=document.createElement("button");
+    b.textContent=n;b.className="d"+(k<tk?" past":"")+(k===tk?" today":"")+(k===key(sel)?" sel":"")+(has.has(k)?" has":"");
+    b.onclick=()=>{sel=d;render()};g.appendChild(b);
+  }
+  $("day").textContent=fmt(sel,{weekday:"long",day:"numeric",month:"long"});
+  const diff=Math.round((new Date(key(sel))-new Date(tk))/864e5);
+  $("count").textContent=diff===0?"اليوم":diff>0?"باقي عليه (بالأيام): "+diff:"مضى عليه (بالأيام): "+-diff;
+  const l=$("list");l.textContent="";
+  Object.entries(events).filter(([,e])=>e.date===key(sel)).sort((a,b)=>a[1].from.localeCompare(b[1].from)).forEach(([id,e])=>{
+    const li=document.createElement("li"),s=document.createElement("span"),w=document.createElement("small"),x=document.createElement("button");
+    s.textContent=e.title;w.textContent=when(e);x.textContent="حذف";
+    x.onclick=()=>{if(x.textContent==="حذف"){x.textContent="متأكد؟";return}save(id,null)};
+    li.append(s,w,x);l.appendChild(li);
+  });
+  renderAll(tk);
+}
+function renderAll(tk){
+  const box=$("boxes");box.textContent="";
+  const all=Object.entries(events).sort((a,b)=>(a[1].date+a[1].from).localeCompare(b[1].date+b[1].from));
+  const next=all.filter(([,e])=>e.date>=tk),old=all.filter(([,e])=>e.date<tk).reverse();
+  if(!all.length)box.textContent="ما فيه مواعيد. أضف موعد من التقويم.";
+  next.concat(old).forEach(([id,e])=>{
+    const diff=Math.round((new Date(e.date)-new Date(tk))/864e5);
+    const a=document.createElement("article");if(diff<0)a.className="old";
+    const add=(tag,text)=>{const el=document.createElement(tag);el.textContent=text;a.appendChild(el);return el};
+    add("strong",diff===0?"اليوم":Math.abs(diff));
+    add("small",diff===0?"موعدك":diff>0?"يوم باقي":"يوم مضى");
+    add("b",e.title);
+    add("small",fmt(new Date(e.date+"T00:00"),{weekday:"long",day:"numeric",month:"long",year:"numeric"}));
+    add("small",when(e));
+    const x=add("button","حذف");
+    x.onclick=()=>{if(x.textContent==="حذف"){x.textContent="متأكد؟";return}save(id,null)};
+    box.appendChild(a);
+  });
+}
+const tab=all=>{$("all").hidden=!all;$("cal").hidden=all;$("tall").className=all?"go":"";$("tcal").className=all?"":"go"};
+$("tcal").onclick=()=>tab(false);$("tall").onclick=()=>tab(true);
+async function save(id,ev){
+  const old=events[id];
+  if(ev)events[id]=ev;else delete events[id];
+  render();
+  try{
+    if(db){const d=db.doc(path+"/"+id);await(ev?d.set(ev):d.delete())}
+    else localStorage.setItem("taqweem",JSON.stringify(events));
+  }catch(e){
+    if(old)events[id]=old;else delete events[id];
+    render();$("status").textContent="ما انحفظ التغيير، حاول مرة ثانية.";
+  }
+}
+$("form").onsubmit=e=>{
+  e.preventDefault();
+  const title=$("title").value.trim();if(!title)return;
+  save("e"+Date.now(),{date:key(sel),title,from:$("from").value,to:$("to").value});
+  $("form").reset();
+};
+const move=n=>{view=new Date(view.getFullYear(),view.getMonth()+n,1);render()};
+$("prev").onclick=()=>move(-1);$("next").onclick=()=>move(1);
+$("now").onclick=()=>{sel=new Date();view=new Date(sel.getFullYear(),sel.getMonth(),1);render()};
+render();
+const add=$("form").querySelector(".go");add.disabled=true;
+setTimeout(()=>{if(add.disabled)$("status").textContent="التحميل طوّل. تأكد إنك مسجل دخول وحدّث الصفحة."},10000);
+(async()=>{
+  try{
+    const c=window.claude,d=c&&await c.use("db"),u=c&&await c.use("user"),id=u&&await u.id();
+    if(d&&id){
+      db=d;path="data/users/"+id;
+      db.collection(path).onSnapshot(s=>{
+        events={};s.docs.forEach(x=>events[x.id]={...x.data()});
+        add.disabled=false;$("status").textContent="مواعيدك محفوظة في حسابك وخاصة فيك.";render();
+      },()=>$("status").textContent="تعذر تحميل المواعيد، أعد فتح الصفحة.");
+      return;
+    }
+  }catch(e){}
+  try{events=JSON.parse(localStorage.getItem("taqweem"))||{}}catch(e){}
+  add.disabled=false;$("status").textContent="مواعيدك محفوظة على هذا الجهاز فقط.";render();
+})();
+</script>
+</body>
+</html>
